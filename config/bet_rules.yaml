@@ -1,0 +1,140 @@
+# ============================================================
+# HKJC Bet Executor 策略配置
+# ------------------------------------------------------------
+# 修改後服務自動熱重載（risk_manager 每次處理信號會 check mtime）
+# ============================================================
+
+# === 全域開關 ===
+global:
+  enabled: true                    # 總開關（false = 收信號但不下注，只 log）
+  dry_run: false                   # v9.4 per Kenny msg 2832: race day live mode
+  # v9.4 per Kenny msg 2832: 信號到直接落注 (Mode B 全自動 — 之前一直嘅原 plan)
+  require_manual_confirm: false    # true = Mode A（TG 按鈕確認），false = Mode B（全自動）
+
+# === 觸發條件（哪些信號要執行）===
+triggers:
+  enabled_sources: ['beta']        # 目前只 BETA，未來可加 'ninja_v1', 'shadow_v2', 'consensus'
+
+  # 每個信號源的個別設定
+  sources:
+    beta:
+      enabled: true
+      description: '🧪 BETA v3 - 聰明錢信號'
+
+    # 保留擴展位（目前不 enable）
+    ninja_v1:
+      enabled: false
+      description: '🥷 忍者 v1 - 跌幅規則'
+    shadow_v2:
+      enabled: false
+      description: '🕵️ Shadow v2 - 複合分數'
+    consensus:
+      enabled: false
+      description: '🎯 三信號共識（BETA + v1 + Shadow 同馬）'
+      require_all: true            # true = 三個都同意，false = 任兩個
+
+# === 下注參數 ===
+bet:
+  type: WIN                        # 獨贏（目前只支援此類型）
+  stake_default: 100              # 預設注額 HK$ (boss msg 16875: 轉翻投注 100 蚊)
+  stake_by_tier:                   # 按 Tier 分級（Kenny 指定 A/B 不分）
+    A: 100                        # BETA score ≥ 25 (boss msg 16875)
+    B: 100                        # BETA score 20-25 (boss msg 16875)
+  stake_consensus_multiplier: 1.0  # 共識加注倍數（1.0 = 不加注；改 2.0 = 雙倍）
+
+# === 安全邊界 ===
+safety:
+  # v9.41 (Kenny msg post-race-day): 之前一路擋 BETA 是因為 -60 / 0 太嚴；
+  # 改 -9999 等於 disable timing check，會試落已收檔嘅場 → consec_fails 飆。
+  # -300 = 開跑後 5 分鐘 grace：BETA 信號因系統 lag 遲到 cover 到，
+  # 但開跑後 5 分鐘以上嘅信號（明顯 stale）就直接 reject，保護 consec_fails 配額。
+  min_sec_to_post: -300            # 開跑後 5 分鐘 grace（HKJC 通常開跑後 30-60 秒鎖池）
+
+  # 重複檢查
+  # BUG #6 fix 2026-04-28 (review-Claude): 120s 太短 — 若同場同馬第一注撞鎖池
+  # fail，TTL 過期後 ninja MQTT 重發同一信號 → orchestrator 又 accept → 又
+  # 撞鎖池 → consec_fails 累積，3 次後 halt 全 bot。改 600s cover 整個 race
+  # window（場與場之間平均 ~30 分鐘，600s 已足夠覆蓋同場 retry storm）。
+  dedup_window_seconds: 600        # 同場同馬 10 分鐘內只下一次
+
+  # 單筆限額
+  max_stake_per_bet: 1000          # 單筆絕對上限（保險，防配置錯誤）
+
+  # 單日限額
+  daily_max_stake: 2000            # 單日總注額上限
+  daily_max_bets: 15               # 單日下注次數上限
+  daily_stop_loss: -3000           # 單日虧損停損（觸發後當日停機）
+  # 設計：以 BETA 命中率 17-20% 計，一日極端 10 注全輸 ≈ -$5000
+  # 上限設 -$3000 = 允許 6 連輸，夠保守
+
+  # 帳戶安全
+  min_balance_reserve: 500         # HKJC 餘額低於此值停下注
+
+  # 失敗降級
+  max_consecutive_failures: 3      # 連續失敗 3 次切回 Mode A（需手動確認）
+
+# === 賠率容忍 ===
+# ⚠️ 整個 odds 區塊目前停用 — 詳見 docs/DECISIONS.md D-015
+# HKJC 係彩池制（pari-mutuel）：早下注 vs 晚下注 最終 payout 一樣。
+# 賠率中段大跌 = 聰明錢進場，亦即 BETA 信號嘅核心論據，絕對唔應該 skip。
+# 若 Phase 7 觀察期發現需要絕對 odds floor 保護，再補 odds_floor key（而非 deviation）。
+odds:
+  check_deviation: false             # 主開關（目前 false = 以下全部 dead config）
+  max_deviation_pct: 20              # [DEAD CONFIG until check_deviation=true]
+  odds_shift_asymmetric: true        # [DEAD CONFIG until check_deviation=true]
+
+# === Session / 登入策略 ===
+# v9.10 (Kenny msg 2952): persistent mode confirmed REQUIRED, not per_bet.
+# Kenny stated multiple times: "只可以用同一個頁面 不開分頁 開分頁就會沒有登錄". HKJC enforces
+# single-session-per-account; opening new browser context per bet (per_bet) loses login state
+# even with shared chrome-profile. v9 spec § 5.2 rule 1's "一單一 session" was misinterpreted
+# as "fresh browser per bet" — actual meaning is "stay in one bet session, don't multi-tab".
+session:
+  mode: persistent                 # SINGLE browser + reuse page across bets (Kenny's HKJC rule)
+  shutdown_delay_seconds: 30       # 下注完後等多久才關 Chrome（防連發信號）
+
+  # 登入後 idle 檢查（per_bet mode 下唔會 trigger，預留 persistent fallback）
+  idle_check_interval: 120
+  max_idle_minutes: 14
+
+  # OTP 等待
+  otp_timeout_seconds: 180
+  otp_retry_allowed: true
+
+# === v9 NEW: Anti-bot cooldown (spec § 5.2 rule 5) ===
+# 兩筆下注最少間隔 N 秒 — 模擬人類下注節奏
+cooldown:
+  between_bets_min_seconds: 300    # 5 分鐘 (spec 推薦 5-10 min)
+  between_bets_max_seconds: 600    # 10 分鐘 — 隨機抽 [min, max]
+  # v9 SPEC OVERRIDE per Kenny msg 2772 (2026-04-25):
+  # 24h cooldown on risk signal trigger 取消 — Kenny 兩次撞風控戶口都冇事，呢規則太死。
+  # 改做：撞風控信號 → 即停當前 task + Telegram alert (不自動鎖戶口)
+  on_risk_signal_action: stop_and_alert   # stop_and_alert | freeze_24h (legacy)
+
+# === 重試策略 ===
+retry:
+  chrome_launch: 1                 # Chrome 啟動失敗重試次數
+  proxy_connect: 1                 # 代理連線失敗重試
+  page_load: 1                     # 頁面載入超時重試
+  click_odds: 2                    # 點賠率失敗重試
+  fill_amount: 2                   # 填注額失敗重試
+  submit: 0                        # ⚠️ 送出絕不重試（防重複下注！）
+
+  retry_delay_min_ms: 1500
+  retry_delay_max_ms: 5000         # 隨機延遲 1.5-5 秒
+
+# === 日誌 ===
+logging:
+  level: INFO                      # DEBUG / INFO / WARNING / ERROR
+  screenshot_on_success: true
+  screenshot_on_failure: true
+  keep_screenshots_days: 30
+
+# === 通知 ===
+notification:
+  tg_on_signal_received: true      # 收到信號推 TG（除錯用，上線後可關）
+  tg_on_bet_placed: true           # 下注成功推 TG
+  tg_on_bet_failed: true           # 下注失敗推 TG
+  tg_on_system_error: true         # 系統錯誤推 TG
+  tg_daily_report: true            # 每日結算報告
+  tg_daily_report_time: '23:00'    # HKT

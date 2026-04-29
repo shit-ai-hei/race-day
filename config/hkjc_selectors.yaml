@@ -1,0 +1,105 @@
+# HKJC DOM selectors — v9 (2026-04-25, post-spec rev)
+# Source: HKJC_AutoBet_Spec_for_CC.md (Kenny提煉自 ChromeClaude Race 1 success session)
+#
+# Race 1 success (txnID 3806, $10 WIN, ST 26/04 R1 H#1) confirms basic login + bet flow.
+# Race 11 failure (force logout) → spec analysis attributes to bot detection during commit.
+# v9 changes:
+#   - Add login.trust_browser_button + login.trust_continue_button (post-OTP popup)
+#   - Add login.tnc_proceed_button (條款及細則 modal「進入主頁」CTA)
+#   - Fix bet_placement.stake_input → unitBetInput (was betTotalInput, which is disabled/computed)
+#   - Add bet_placement.submit_button_fallback_key (Enter keyboard alt for spec § 5.2)
+#   - confirm_dialog_button still PENDING_INSPECTION — Kenny F12 inspect after live render
+
+login:
+  # ✅ v7 verified: 首頁右上角「登入」嘅 div button
+  login_button: 'div.signIn.cta_yellow'
+  username_input: '#login-account-input'
+  password_input: '#login-password-input'
+  # v9: same .signIn.cta_yellow button — first click expand form, second click submit
+  login_submit: 'div.signIn.cta_yellow'
+  # v9: 6 individual input.otp-input cluster, auto-submits on 6th digit
+  otp_input: 'input.otp-input'
+  # v9: AUTO_SUBMIT sentinel — code skips click step (HKJC has no explicit OTP confirm button)
+  otp_submit: 'AUTO_SUBMIT'
+
+  # v9.17 (Hei + ChromeClaude DOM capture msg 3046):
+  # Trust popup is `div.trustbrowser-overlay > div.trustbrowser-content[role="dialog"]`.
+  # The trust/not-trust selectors are NOT radio inputs — they are <div> with onclick.
+  # Click sequence MUST be: #trustButton (select trust state) → wait → #next (continue).
+  # v9.45 SELECTOR SWAP: HKJC's element IDs are NAMED OPPOSITE of their function.
+  # Verified from main.js JSX (2026-04-26):
+  #   <div id="notTrustButton" onClick={() => j(true)}>{LB_TRUSTED_BROWSER_TRUST}</div>
+  #     → THE TRUST OPTION (says "信任此瀏覽器")
+  #   <div id="trustButton" onClick={() => j(false)}>{LB_TRUSTED_BROWSER_DONT_TRUST}</div>
+  #     → THE NOT-TRUST OPTION (says "不信任此瀏覽器")
+  # Bot's old mapping was clicking NOT-TRUST every login → no HKJCSSOTBR persistent
+  # cookie → OTP required every restart. Swapped here.
+  # #next gets class 'trustbrowser-btn-trust' once any option is selected (T !== null).
+  trust_browser_button: '#notTrustButton'     # 信任此瀏覽器 (HKJC misnamed — this DIV says TRUST)
+  trust_not_trust_button: '#trustButton'      # 不信任此瀏覽器 (HKJC misnamed — for reference only)
+  trust_continue_button: '#next'              # 繼續 button (gated until #trustButton clicked)
+
+  # v9 NEW + v9.2 verified via ChromeClaude (msg 2813):
+  # 條款及細則 modal "進入主頁" 黃色 CTA — selector confirmed correct.
+  # Real DOM: <button class="button proceed-button cta_yellow">進入主頁</button>
+  tnc_proceed_button: 'button.proceed-button.cta_yellow'
+
+  # v9.19 (Kenny msg 3060 — ChromeClaude STAGE 4 capture): TRUE post-login signal is
+  # `#login.logonState` (HKJC adds `logonState` class only after auth). Old logoutDropBtn
+  # was the gear-icon wrapper which exists pre+post auth (class="cursor-point logoutDropBtn
+  # loginDropBtn") — false positive forever.
+  logged_in_indicator: '#login.logonState'
+
+  # v9.19: explicit logout — direct .logout child of #login (no dropdown click needed)
+  logout_dropdown_trigger: 'PENDING_INSPECTION'  # not needed for current logout flow
+  logout_menu_item: '#login .logout'             # direct logout link
+
+bet_placement:
+  # v7 verified: 讀取賠率 — Tampermonkey v55b carry-over
+  win_odds_template: '#odds_WIN_{race_no}_{horse_no}'
+  # v7 verified: WIN checkbox per horse
+  add_to_slip_checkbox_template: '#wpleg_WIN_{race_no}_{horse_no}'
+  # v9 FIX: stake_input was betTotalInput (auto-computed, disabled). Real editable input is unitBetInput.
+  # Spec § 2 「每注金額 input」maps to per-bet stake row, NOT the bottom total.
+  stake_input: 'input.OfInnerInput.unitBetInput'
+  # v9 verified: HKJC slip flow — checkbox tick auto-populates slip, no extra add button
+  add_to_slip_button: 'SKIP'
+  # v7 verified: 發送注項 button stable data-testid
+  submit_button: '[data-testid="bet_placeBet_button"]'
+
+  # v9 NEW: keyboard fallback. Spec § Race 11 analysis hypothesizes mouse-click-only detection.
+  # If submit click triggers risk signal, retry with focus + Enter (form submit event).
+  # Tested in v9 placeBet: click first; on failure path, focus stake_input then page.keyboard.press('Enter').
+  submit_button_fallback_key: 'Enter'
+
+  # v9.2 RESOLVED via ChromeClaude capture (Kenny msg 2813):
+  # HKJC review popup is INLINE inside #divBetSlipNormal (not a modal/dialog).
+  # Confirm button is `<button class="confirm cta_yellow">確定 (N)</button>`.
+  # N is dynamic = slip's bet count. Selector matches the static class pair.
+  confirm_dialog_button: 'button.confirm.cta_yellow'
+
+success_indicators:
+  # v9.1: tightened regex per review-Claude BUG #9.
+  # word boundary + length cap stops side-panel history rows polluting first match.
+  # ALSO: success_element scope (when filled) takes precedence over body.innerText fallback.
+  bet_reference_pattern: '(WB-\d{8}-\d{5}|交易編號[:：]\s*\d{4,8}\b)'
+  # ⏳ STILL PENDING: success page subtree
+  success_element: 'PENDING_INSPECTION'
+  # v9.19 (msg 3060): balance lives in #login (logonState container) — 2nd .fontS15.lineH18
+  balance_display: '#login .fontS15.lineH18'
+
+# v9 risk signal detection (spec § 4) — REVISED per review-Claude BUG #1 + BUG #10
+risk_signals:
+  # 「稍後再試」popup — anti-bot trigger (substring match on body.innerText)
+  later_retry_text: '系統將於稍後恢復'
+  # v9.26 (test 16 RISK_DETECTED_pre_submit on /wp page):
+  # #login.logonState exists on homepage but may NOT exist on /wp page (different layout).
+  # detectRiskSignal then triggers force_logout false positive even though session is valid.
+  # red-team agent BUG #4 flagged this. Drop the check — rely on later_retry_text and
+  # session-level isReallyLoggedIn re-check between bets, not in-flight risk probe.
+  # expected_logged_in: '#login.logonState'  # DISABLED v9.26
+  # v9.8 DISABLED: submit_button_disabled_attr produced false positives at multiple stages.
+  # HKJC's slip leaves the [disabled] attr on the button even when functionally enabled
+  # (uses CSS class for actual gate). Real anti-bot signals are later_retry_text +
+  # expected_logged_in absence; submit-disabled is unreliable noise.
+  # submit_button_disabled_attr: '[data-testid="bet_placeBet_button"][disabled]'

@@ -1,0 +1,19 @@
+{
+  "name": "hkjc-bet-executor",
+  "version": "0.1.0",
+  "description": "HKJC BETA auto-bet Playwright executor (server-side)",
+  "main": "bet_executor.js",
+  "type": "module",
+  "scripts": {
+    "start": "node bet_executor.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.0",
+    "hkjc-api": "^1.0.4",
+    "playwright": "^1.48.0",
+    "playwright-extra": "^4.3.6",
+    "puppeteer-extra-plugin-stealth": "^2.11.2",
+    "redis": "^4.7.0",
+    "yaml": "^2.8.3"
+  }
+}
